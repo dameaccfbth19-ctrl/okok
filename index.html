@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Phân tích MD5 — Tài / Xỉu (Số lớn / Số bé)</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;margin:18px;background:#0f1724;color:#e6eef8}
+    .card{background:linear-gradient(180deg,#0b1220,#0e1b2b);border-radius:12px;padding:18px;box-shadow:0 6px 20px rgba(0,0,0,0.6);max-width:860px;margin:12px auto}
+    h1{margin:0 0 6px;font-size:20px}
+    label{display:block;margin-top:10px;font-size:13px;color:#9fb3d1}
+    input[type=text]{width:100%;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:rgba(255,255,255,0.02);color:inherit;box-sizing:border-box}
+    button{margin-top:12px;padding:10px 14px;border-radius:10px;border:0;background:#1e90ff;color:white;font-weight:600;cursor:pointer}
+    .row{display:flex;gap:12px;flex-wrap:wrap}
+    .col{flex:1;min-width:240px}
+    pre{white-space:pre-wrap;background:rgba(255,255,255,0.02);padding:12px;border-radius:8px;color:#cfe9ff;overflow:auto}
+    .badge{display:inline-block;padding:6px 10px;border-radius:999px;background:rgba(255,255,255,0.04);font-weight:700}
+    .result-big{font-size:24px;margin-top:8px}
+    .meter{height:14px;background:rgba(255,255,255,0.06);border-radius:999px;overflow:hidden;margin-top:6px}
+    .meter > i{display:block;height:100%;width:0%;background:linear-gradient(90deg,#22c55e,#06b6d4);transition:width .6s}
+    .explain{font-size:13px;color:#9fb3d1;margin-top:8px;line-height:1.4}
+    .small{font-size:12px;color:#9fb3d1}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:10px}
+    footer{font-size:12px;color:#88a7c6;margin-top:14px;text-align:center}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Phân tích MD5 → Tài / Xỉu (Số lớn / Số bé)</h1>
+    <div class="small">Dán MD5 (32 hex) vào dưới — công cụ sẽ phân tích bit, entropy, mapping chữ→số và đưa ra kết luận + tỉ lệ ước lượng.</div>
+
+    <label>MD5 hash (32 hex):</label>
+    <input id="md5" type="text" placeholder="e.g. e4d909c290d0fb1ca068ffaddf22cbd0" value=""/>
+
+    <label>Tùy chọn mapping chữ → số (A→0..F→15) hoặc mapping tùy biến:</label>
+    <div class="row">
+      <div class="col">
+        <select id="mappingMode">
+          <option value="hex">Mapping hex chuẩn (0..f)</option>
+          <option value="alphaCustom">Mapping chữ cái theo chu kỳ (A→0,B→7,C→1... mẫu ví dụ)</option>
+        </select>
+      </div>
+      <div class="col">
+        <button id="analyzeBtn">Phân tích</button>
+      </div>
+    </div>
+
+    <div id="output" style="margin-top:12px;display:none">
+      <div class="row">
+        <div class="col">
+          <div class="badge">KẾT LUẬN</div>
+          <div class="result-big" id="conclusionText"></div>
+          <div class="small" id="scoresText"></div>
+          <div class="meter"><i id="meterBar"></i></div>
+        </div>
+        <div class="col">
+          <div class="badge">ĐẶC TRƯNG</div>
+          <div class="grid" id="featuresGrid"></div>
+        </div>
+      </div>
+
+      <div style="margin-top:12px">
+        <div class="badge">GIAI THÍCH / LOGIC</div>
+        <pre id="explainText"></pre>
+      </div>
+    </div>
+
+    <footer>Gợi ý: thay ngưỡng Tài/Xỉu trong mã nếu bạn muốn cải thiện theo bộ dữ liệu riêng.</footer>
+  </div>
+
+<script>
+/* ----- Helpers ----- */
+function hexToBytes(hex) {
+  if (!hex) return [];
+  hex = hex.replace(/\s+/g,'').toLowerCase();
+  if (hex.length % 2 !== 0) return null;
+  const out = [];
+  for (let i=0;i<hex.length;i+=2){
+    out.push(parseInt(hex.substr(i,2),16));
+  }
+  return out;
+}
+function bytesToBinStr(bytes){
+  return bytes.map(b=>b.toString(2).padStart(8,'0')).join('');
+}
+function shannonEntropy(bytes){
+  if (!bytes || bytes.length===0) return 0;
+  const counts = {};
+  bytes.forEach(b=>counts[b] = (counts[b]||0)+1);
+  const n = bytes.length;
+  let H = 0;
+  for (let k in counts){
+    const p = counts[k]/n;
+    H -= p * Math.log2(p);
+  }
+  return H;
+}
+function countOnes(binStr){ return (binStr.match(/1/g)||[]).length; }
+function average(arr){ if(!arr||arr.length===0) return 0; return arr.reduce((a,b)=>a+b,0)/arr.length; }
+
+/* custom sample alpha mapping (example from user's prior prefs) */
+function alphaCustomMap(char){
+  // Example cyclic mapping to demonstrate "chu kỳ" mapping idea.
+  // A B C D  => 0 7 1 12
+  // E F G H  => 2 9 3 10
+  // But we keep simple and deterministic here
+  const map = {
+    'a':0,'b':7,'c':1,'d':12,'e':2,'f':9,'g':3,'h':10,'i':4,'j':11,'k':5,'l':13,'m':6,'n':14,'o':8,'p':15,
+    'q':0,'r':7,'s':1,'t':12,'u':2,'v':9,'w':3,'x':10,'y':4,'z':11
+  };
+  return map[char.toLowerCase()] ?? 0;
+}
+
+/* main analysis */
+function analyzeMD5(md5, mode){
+  const res = {ok:false, details:{}, summary: {}};
+  if(!md5) return res;
+  md5 = md5.trim().toLowerCase();
+  // sanitize
+  if(!/^[0-9a-f]{32}$/.test(md5)) {
+    res.error = "MD5 không hợp lệ — cần 32 ký tự hex (0-9, a-f).";
+    return res;
+  }
+
+  const bytes = hexToBytes(md5);
+  const binStr = bytesToBinStr(bytes);
+  const ones = countOnes(binStr);
+  const zeros = binStr.length - ones;
+  const entropy = shannonEntropy(bytes);
+  const sumBytes = bytes.reduce((a,b)=>a+b,0);
+  const avgByte = average(bytes);
+  const lastByte = bytes[bytes.length-1];
+  const firstByte = bytes[0];
+
+  // mapping hex characters to numbers (two modes)
+  const charNums = [];
+  for (let ch of md5){
+    if(/[0-9]/.test(ch)) charNums.push(parseInt(ch,10));
+    else {
+      if (mode === 'hex') {
+        charNums.push(parseInt(ch,16)); // a->10 .. f->15
+      } else {
+        charNums.push(alphaCustomMap(ch));
+      }
+    }
+  }
+  const mappedSum = charNums.reduce((a,b)=>a+b,0);
+  const mappedAvg = average(charNums);
+
+  // Feature-based heuristics for Tài / Xỉu
+  // We'll compute several "votes" and combine them into a score (0..1).
+  //  - bitDensity: proportion of '1' bits (higher -> "Tài")
+  //  - entropy: lower entropy suggests pattern -> can bias one way; we'll use mid-range logic
+  //  - lastByteMagnitude: last byte > 127 => "lớn"
+  //  - sumParity: sumBytes%2
+  //  - mappedSumNormalized
+
+  const bitDensity = ones / binStr.length; // 0..1
+  // entropy theoretically 0..8 for byte-level; normalize dividing by 8
+  const entropyNorm = Math.min(Math.max(entropy/8,0),1);
+  const lastByteNorm = lastByte/255;
+  const mappedNorm = Math.min(mappedSum / (32*15), 1); // worst-case if each char -> 15
+  const avgByteNorm = avgByte/255;
+
+  // Votes (weights can be tuned)
+  // Intuition:
+  //  - Higher bitDensity -> more likely "Tài" (số lớn)
+  //  - Higher lastByte -> "Tài"
+  //  - Higher mappedSum -> "Tài"
+  //  - If entropy is very high (~>0.8) treat as neutral/weakly Tài; if low (<0.4) treat as Xỉu because pattern might bias small (heuristic)
+  let score = 0;
+  score += bitDensity * 0.38;
+  score += lastByteNorm * 0.25;
+  score += mappedNorm * 0.18;
+  // entropy contribution: prefer medium-low mapping to Xỉu; adjust: treat entropyNorm>0.7 as +0.08, <0.4 as -0.12
+  if (entropyNorm > 0.7) score += 0.08;
+  else if (entropyNorm < 0.4) score -= 0.12;
+  // small bonus from avgByte
+  score += avgByteNorm * 0.11;
+
+  // clamp
+  score = Math.min(Math.max(score,0),1);
+
+  // Convert to percent and decide
+  const percentTai = Math.round(score*100);
+  const percentXiu = 100 - percentTai;
+  const conclusion = (score >= 0.5) ? "TÀI (SỐ LỚN)" : "XỈU (SỐ BÉ)";
+
+  // Build explanations
+  const explain = [];
+  explain.push(`MD5: ${md5}`);
+  explain.push(`- Tổng byte (sum): ${sumBytes}`);
+  explain.push(`- Byte đầu: ${firstByte} ; Byte cuối: ${lastByte}`);
+  explain.push(`- Bit '1' tổng: ${ones} / ${binStr.length}  → mật độ bit = ${ (bitDensity*100).toFixed(2) }%`);
+  explain.push(`- Entropy (byte-level, bits): ${entropy.toFixed(3)} (norm=${entropyNorm.toFixed(3)})`);
+  explain.push(`- Mapping mode: ${mode === 'hex' ? 'hex chuẩn (a→10..f→15)' : 'alpha custom mapping'}; mappedSum=${mappedSum}, avgMapped=${mappedAvg.toFixed(2)}`);
+  explain.push("");
+  explain.push("Quy tắc quyết định (heuristic):");
+  explain.push("- Mật độ bit cao, byte cuối lớn, và mappedSum lớn → nghiêng Tài (số lớn).");
+  explain.push("- Entropy thấp hoặc pattern → có thể nghiêng Xỉu (số bé) vì không đủ phân bố ngẫu nhiên.");
+  explain.push("");
+  explain.push(`Điểm tổng (0..100): Tài ${percentTai}%  —  Xỉu ${percentXiu}%`);
+  explain.push("");
+  explain.push(`Kết luận: ${conclusion}`);
+  explain.push("");
+  explain.push("Ghi chú kỹ thuật: đây là bộ quy tắc heuristic để phân tích MD5 thành 'Tài/Xỉu' (số lớn/số bé). Bạn có thể tinh chỉnh các trọng số và ngưỡng trong mã để phù hợp với dữ liệu thực tế của bạn.");
+
+  res.ok = true;
+  res.details = {
+    bytes, binStr, ones, zeros, entropy, sumBytes, avgByte, lastByte, firstByte, charNums, mappedSum, mappedAvg
+  };
+  res.summary = {
+    bitDensity, entropyNorm, lastByteNorm, mappedNorm, avgByteNorm, score, percentTai, percentXiu, conclusion
+  };
+  res.explainText = explain.join("\n");
+  return res;
+}
+
+/* UI interactions */
+document.getElementById('analyzeBtn').addEventListener('click', ()=>{
+  const md5 = document.getElementById('md5').value;
+  const mode = document.getElementById('mappingMode').value;
+  const out = analyzeMD5(md5, mode);
+  const outputDiv = document.getElementById('output');
+  outputDiv.style.display = 'block';
+
+  if (!out.ok) {
+    document.getElementById('conclusionText').innerText = out.error || "Lỗi";
+    document.getElementById('scoresText').innerText = "";
+    document.getElementById('meterBar').style.width = '0%';
+    document.getElementById('featuresGrid').innerHTML = '';
+    document.getElementById('explainText').innerText = out.error || "Không thể phân tích.";
+    return;
+  }
+
+  const s = out.summary;
+  document.getElementById('conclusionText').innerText = `${s.conclusion}`;
+  document.getElementById('scoresText').innerText = `Tỉ lệ ước lượng — Tài: ${s.percentTai}%  |  Xỉu: ${s.percentXiu}%`;
+  document.getElementById('meterBar').style.width = `${s.percentTai}%`;
+
+  const d = out.details;
+  const features = [
+    {k:'Mật độ bit 1', v: (d.binStr.match(/1/g)||[]).length + ' / ' + d.binStr.length + ' (' + (s.bitDensity*100).toFixed(2) + '%)'},
+    {k:'Entropy (bits)', v: d.entropy.toFixed(3)},
+    {k:'Byte cuối', v: d.lastByte},
+    {k:'Tổng bytes', v: d.sumBytes},
+    {k:'MappedSum', v: d.mappedSum},
+    {k:'MappedAvg', v: d.mappedAvg.toFixed(2)}
+  ];
+  const grid = document.getElementById('featuresGrid');
+  grid.innerHTML = '';
+  features.forEach(f=>{
+    const el = document.createElement('div');
+    el.style.background = 'rgba(255,255,255,0.02)';
+    el.style.padding = '10px';
+    el.style.borderRadius = '8px';
+    el.innerHTML = `<strong style="display:block">${f.k}</strong><div class="small">${f.v}</div>`;
+    grid.appendChild(el);
+  });
+
+  document.getElementById('explainText').innerText = out.explainText;
+});
+</script>
+</body>
+</html>
